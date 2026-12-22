@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+
+REPO_DIR="/home/red-dell/Users/Nathan/programming/caelestia-niri"
+QS_CONFIG_DIR="$HOME/.config/quickshell"
+QS_CONFIG_NAME="caelestia-niri"
+
+# Ensure quickshell can resolve `qs -c caelestia-niri`
+mkdir -p "$QS_CONFIG_DIR"
+if [ ! -e "$QS_CONFIG_DIR/$QS_CONFIG_NAME" ]; then
+    ln -sfn "$REPO_DIR/shell" "$QS_CONFIG_DIR/$QS_CONFIG_NAME"
+fi
+
+export XDG_CURRENT_DESKTOP=niri
+export XDG_SESSION_TYPE=wayland
+
+exec niri --session -c "$REPO_DIR/niri/config.kdl"

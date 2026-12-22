@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Niri (Caelestia)
+Comment=Niri with Caelestia shell
+Exec=/home/red-dell/Users/Nathan/programming/caelestia-niri/session/niri-caelestia-session
+Type=Application
+DesktopNames=niri

@@ -1,0 +1,22 @@
+// Caelestia shell (niri port) integration
+// Add/replace in ~/.config/niri/config.kdl
+
+spawn-at-startup "qs" "-c" "caelestia-niri"
+
+binds {
+    // Caelestia shell panels
+    Mod+D { spawn "qs" "-c" "caelestia-niri" "ipc" "call" "drawers" "toggle" "launcher"; }
+    Mod+A { spawn "qs" "-c" "caelestia-niri" "ipc" "call" "drawers" "toggle" "sidebar"; }
+    Mod+S { spawn "qs" "-c" "caelestia-niri" "ipc" "call" "drawers" "toggle" "dashboard"; }
+    Mod+X { spawn "qs" "-c" "caelestia-niri" "ipc" "call" "drawers" "toggle" "utilities"; }
+    Mod+Shift+E { spawn "qs" "-c" "caelestia-niri" "ipc" "call" "drawers" "toggle" "session"; }
+
+    // Screenshots (Caelestia picker)
+    Print { spawn "qs" "-c" "caelestia-niri" "ipc" "call" "picker" "openFreeze"; }
+    Ctrl+Print { spawn "qs" "-c" "caelestia-niri" "ipc" "call" "picker" "open"; }
+    Alt+Print { spawn "qs" "-c" "caelestia-niri" "ipc" "call" "picker" "openFreezeClip"; }
+
+    // If you use caelestia-cli for clipboard/emoji (optional):
+    // Mod+V { spawn "caelestia" "clipboard"; }
+    // Mod+Period { spawn "caelestia" "emoji" "-p"; }
+}
