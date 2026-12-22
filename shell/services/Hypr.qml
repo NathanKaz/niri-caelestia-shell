@@ -143,11 +143,21 @@ Singleton {
 
     property bool _ready: false
 
+    property bool _pendingWorkspaces: false
+    property bool _pendingWindows: false
+    property bool _pendingOutputs: false
+    property bool _pendingKb: false
+
+    function _scheduleRefresh(which: string): void {
+        if (which === "all" || which === "outputs") root._pendingOutputs = true;
+        if (which === "all" || which === "workspaces") root._pendingWorkspaces = true;
+        if (which === "all" || which === "windows") root._pendingWindows = true;
+        if (which === "all" || which === "kb") root._pendingKb = true;
+        refreshTimer.restart();
+    }
+
     function _refreshAll(): void {
-        outputsProc.running = true;
-        workspacesProc.running = true;
-        windowsProc.running = true;
-        kbLayoutsProc.running = true;
+        _scheduleRefresh("all");
     }
 
     function _updateFocused(): void {
@@ -257,6 +267,38 @@ Singleton {
         };
     }
 
+    Timer {
+        id: refreshTimer
+        interval: 75
+        repeat: false
+        onTriggered: root._flushRefresh()
+    }
+
+    function _flushRefresh(): void {
+        if (root._pendingOutputs) {
+            root._pendingOutputs = false;
+            if (!outputsProc.running) outputsProc.running = true;
+            else root._pendingOutputs = true; // retry after exit
+        }
+        if (root._pendingWorkspaces) {
+            root._pendingWorkspaces = false;
+            if (!workspacesProc.running) workspacesProc.running = true;
+            else root._pendingWorkspaces = true;
+        }
+        if (root._pendingWindows) {
+            root._pendingWindows = false;
+            if (!windowsProc.running) windowsProc.running = true;
+            else root._pendingWindows = true;
+        }
+        if (root._pendingKb) {
+            root._pendingKb = false;
+            if (!kbLayoutsProc.running) kbLayoutsProc.running = true;
+            else root._pendingKb = true;
+        }
+        if (root._pendingOutputs || root._pendingWorkspaces || root._pendingWindows || root._pendingKb)
+            refreshTimer.restart();
+    }
+
     // --- niri event stream ------------------------------------------------
     Process {
         id: eventStream
@@ -285,7 +327,7 @@ Singleton {
 
     Timer {
         id: restartTimer
-        interval: 1000
+        interval: 1500
         repeat: false
         onTriggered: {
             if (!eventStream.running)
@@ -293,29 +335,114 @@ Singleton {
         }
     }
 
+    function _applyWorkspaces(list): void {
+        const arr = Array.isArray(list) ? list : [];
+        arr.sort((a, b) => {
+            const ao = a.output ?? "";
+            const bo = b.output ?? "";
+            if (ao !== bo) return ao < bo ? -1 : 1;
+            return (a.idx ?? a.id) - (b.idx ?? b.id);
+        });
+        root._workspaces = arr.map(w => root._mkWorkspace(w));
+        root._toplevels = root._toplevels.map(t => {
+            const wsNiriId = t.workspace?.niriId ?? -1;
+            const ws = root._workspaces.find(w => w.niriId === wsNiriId) ?? root._workspaces.find(w => w.id === (t.workspace?.id ?? -1)) ?? null;
+            return Object.assign({}, t, {
+                workspace: ws ? { id: ws.id, niriId: ws.niriId, name: ws.name, idx: ws.idx } : t.workspace,
+                monitor: ws?.monitor ?? t.monitor
+            });
+        });
+        root._workspaces = root._workspaces.map(w => Object.assign({}, w, {
+            toplevels: { values: root._toplevels.filter(t => t.workspace && t.workspace.niriId === w.niriId) },
+            lastIpcObject: Object.assign({}, w.lastIpcObject, {
+                windows: root._toplevels.filter(t => t.workspace && t.workspace.niriId === w.niriId).length
+            })
+        }));
+        root._monitors = root._monitors.map(m => {
+            const activeWs = root._workspaces.find(w => w.output === m.name && w.isActive) ?? root._workspaces.find(w => w.output === m.name) ?? null;
+            const focusedWs = root._workspaces.find(w => w.output === m.name && w.isFocused) ?? activeWs;
+            return Object.assign({}, m, {
+                focused: !!focusedWs?.isFocused,
+                activeWorkspace: activeWs ? {
+                    id: activeWs.id,
+                    name: activeWs.name,
+                    toplevels: { values: root._toplevels.filter(t => t.workspace && t.workspace.niriId === activeWs.niriId) }
+                } : null
+            });
+        });
+        root._updateFocused();
+    }
+
+    function _applyWindows(list): void {
+        const arr = Array.isArray(list) ? list : [];
+        root._toplevels = arr.map(win => root._mkToplevel(win));
+        root._workspaces = root._workspaces.map(w => Object.assign({}, w, {
+            toplevels: { values: root._toplevels.filter(t => t.workspace && t.workspace.niriId === w.niriId) },
+            lastIpcObject: Object.assign({}, w.lastIpcObject, {
+                windows: root._toplevels.filter(t => t.workspace && t.workspace.niriId === w.niriId).length
+            })
+        }));
+        root._monitors = root._monitors.map(m => {
+            const activeWs = root._workspaces.find(w => w.output === m.name && w.isActive) ?? root._workspaces.find(w => w.output === m.name) ?? null;
+            return Object.assign({}, m, {
+                activeWorkspace: activeWs ? {
+                    id: activeWs.id,
+                    name: activeWs.name,
+                    toplevels: { values: root._toplevels.filter(t => t.workspace && t.workspace.niriId === activeWs.niriId) }
+                } : m.activeWorkspace
+            });
+        });
+        root._updateFocused();
+    }
+
     function _handleEvent(ev): void {
         // niri event-stream emits objects like {"WorkspacesChanged":{...}} or {"WindowFocusChanged":{...}}
         if (!ev || typeof ev !== "object")
             return;
 
-        if (ev.WorkspacesChanged !== undefined || ev.WorkspaceActivated !== undefined || ev.WorkspaceActiveWindowChanged !== undefined || ev.WorkspaceUrgencyChanged !== undefined) {
-            workspacesProc.running = true;
-            // windows can change workspace association
-            windowsProc.running = true;
+        if (ev.WorkspacesChanged !== undefined) {
+            const ws = ev.WorkspacesChanged?.workspaces;
+            if (Array.isArray(ws)) { root._applyWorkspaces(ws); return; }
+            root._scheduleRefresh("workspaces");
             return;
         }
-        if (ev.WindowsChanged !== undefined || ev.WindowOpenedOrChanged !== undefined || ev.WindowClosed !== undefined || ev.WindowFocusChanged !== undefined || ev.WindowUrgencyChanged !== undefined || ev.WindowLayoutsChanged !== undefined) {
-            windowsProc.running = true;
-            // workspace window counts may change
-            workspacesProc.running = true;
+        if (ev.WorkspaceActivated !== undefined || ev.WorkspaceActiveWindowChanged !== undefined || ev.WorkspaceUrgencyChanged !== undefined) {
+            root._scheduleRefresh("workspaces");
             return;
         }
-        if (ev.KeyboardLayoutsChanged !== undefined || ev.KeyboardLayoutSwitched !== undefined) {
-            kbLayoutsProc.running = true;
+        if (ev.WindowsChanged !== undefined) {
+            const wins = ev.WindowsChanged?.windows;
+            if (Array.isArray(wins)) { root._applyWindows(wins); return; }
+            root._scheduleRefresh("windows");
+            return;
+        }
+        if (ev.WindowOpenedOrChanged !== undefined || ev.WindowClosed !== undefined || ev.WindowFocusChanged !== undefined || ev.WindowUrgencyChanged !== undefined || ev.WindowLayoutsChanged !== undefined) {
+            // Focus/changes can be frequent; debounce. _applyWindows updates workspace counts.
+            root._scheduleRefresh("windows");
+            return;
+        }
+        if (ev.KeyboardLayoutsChanged !== undefined) {
+            const layouts = ev.KeyboardLayoutsChanged?.keyboard_layouts;
+            if (layouts) {
+                const names = layouts.names ?? [];
+                const idx = layouts.current_idx ?? 0;
+                const current = names[idx] ?? "";
+                root._keyboard = Object.assign({}, root._keyboard, {
+                    layout: names.join(","),
+                    activeKeymap: current || Tr.trCtx("Unknown", "keyboard layout"),
+                    activeKeymapShort: current ? current.slice(0, 2).toLowerCase() : "??",
+                    main: true
+                });
+                return;
+            }
+            root._scheduleRefresh("kb");
+            return;
+        }
+        if (ev.KeyboardLayoutSwitched !== undefined) {
+            root._scheduleRefresh("kb");
             return;
         }
         if (ev.OverviewOpenedOrClosed !== undefined) {
-            // no-op, but keep state fresh
             return;
         }
         if (ev.ConfigLoaded !== undefined) {
@@ -323,11 +450,7 @@ Singleton {
             root._refreshAll();
             return;
         }
-
-        // Unknown event: refresh lightly.
-        // Avoid spamming; only refresh windows/workspaces.
-        workspacesProc.running = true;
-        windowsProc.running = true;
+        // Ignore unknown events to avoid refresh storms.
     }
 
     // --- Snapshot fetchers ------------------------------------------------
