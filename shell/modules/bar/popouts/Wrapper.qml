@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Wayland
 import Caelestia.Config
 import qs.components
+import qs.components.misc
 import qs.services
 import qs.modules.nexus
 import qs.modules.windowinfo
@@ -89,12 +90,9 @@ Item {
         onDetachRequested: mode => root.detach(mode)
     }
 
-    // Niri port: no HyprlandFocusGrab; ESC / explicit close handles dismissal.
-    QtObject {
-        property bool active: root.isDetached
-        property var windows: [QsWindow.window]
-        signal cleared()
-        onActiveChanged: if (!active) cleared()
+    NiriFocusGrab {
+        active: root.isDetached
+        windows: [QsWindow.window]
         onCleared: root.close()
     }
 

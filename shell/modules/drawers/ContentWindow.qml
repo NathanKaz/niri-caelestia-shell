@@ -8,6 +8,7 @@ import Quickshell.Wayland
 import Caelestia.Blobs
 import Caelestia.Config
 import qs.components
+import qs.components.misc
 import qs.components.containers
 import qs.services
 import qs.modules.bar
@@ -108,12 +109,10 @@ StyledWindow {
         win: root
     }
 
-    // Niri port: HyprlandFocusGrab is Hyprland-only. Use a simple fallback.
-    // Clicking outside is handled by layer focus / ESC; this keeps state consistent.
-    QtObject {
+    NiriFocusGrab {
         id: focusGrab
 
-        property bool active: {
+        active: {
             const s = root.screenState;
             const conf = root.contentItem.Config;
             if ((s.launcher && conf.launcher.enabled) || (s.session && conf.session.enabled) || (s.sidebar && conf.sidebar.enabled))
@@ -124,13 +123,7 @@ StyledWindow {
                 return true;
             return false;
         }
-        property var windows: [root]
-        signal cleared()
-
-        onActiveChanged: {
-            if (!active)
-                cleared();
-        }
+        windows: [root]
 
         onCleared: {
             root.screenState.launcher = false;
@@ -266,6 +259,7 @@ StyledWindow {
         bar: bar
         borderThickness: root.borderLayoutThickness
         fullscreen: root.hasFullscreen
+        focusGrab: focusGrab
 
         Panels {
             id: panels

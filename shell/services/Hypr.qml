@@ -54,6 +54,11 @@ Singleton {
     property string lastSpecialWorkspace: ""
 
     signal configReloaded
+    // Emitted when Niri reports that keyboard focus left our layer (focus moved
+    // to a window, another workspace, or overview). Used to auto-close panels.
+    signal focusMovedAway
+
+    readonly property string niriBin: Quickshell.shellPath("bin/niri-ipc")
 
     function dispatch(request: string): void {
         // Best-effort mapping for common Hyprland dispatches used by the shell.
@@ -72,18 +77,18 @@ Singleton {
             return;
         const n = Number(s);
         if (!Number.isNaN(n) && n > 0) {
-            Quickshell.execDetached(["niri", "msg", "action", "focus-workspace", String(n)]);
+            Quickshell.execDetached([root.niriBin, "msg", "action", "focus-workspace", String(n)]);
             return;
         }
         // Try name match
         const match = root._workspaces.find(w => w.name === s);
         if (match)
-            Quickshell.execDetached(["niri", "msg", "action", "focus-workspace", String(match.idx ?? match.id)]);
+            Quickshell.execDetached([root.niriBin, "msg", "action", "focus-workspace", String(match.idx ?? match.id)]);
     }
 
     function toggleSpecial(name: string): void {
         // Niri has no special workspaces. Toggle overview as a useful fallback.
-        Quickshell.execDetached(["niri", "msg", "action", "toggle-overview"]);
+        Quickshell.execDetached([root.niriBin, "msg", "action", "toggle-overview"]);
     }
 
     function cycleSpecialWorkspace(direction: string): void {
@@ -200,6 +205,13 @@ Singleton {
         const mon = ws?.monitor ?? null;
         const appId = win.app_id ?? win.appId ?? "";
         const title = win.title ?? "";
+        const layout = win.layout ?? {};
+        const windowSize = layout.window_size ?? [0, 0];
+        const tileSize = layout.tile_size ?? [0, 0];
+        // tile_pos_in_workspace_view is populated for tiled windows in scrolling layout
+        const tilePos = layout.tile_pos_in_workspace_view;
+        const at = Array.isArray(tilePos) ? [Math.round(tilePos[0]), Math.round(tilePos[1])] : [0, 0];
+        const size = [Math.round(windowSize[0] || tileSize[0] || 0), Math.round(windowSize[1] || tileSize[1] || 0)];
         return {
             // identity
             id: win.id,
@@ -225,8 +237,8 @@ Singleton {
                 initialTitle: title,
                 initialClass: appId,
                 pid: win.pid ?? -1,
-                at: [0, 0],
-                size: [0, 0],
+                at: at,
+                size: size,
                 floating: !!win.is_floating,
                 xwayland: false,
                 pinned: false,
@@ -302,7 +314,7 @@ Singleton {
     // --- niri event stream ------------------------------------------------
     Process {
         id: eventStream
-        command: ["niri", "msg", "-j", "event-stream"]
+        command: [root.niriBin, "msg", "-j", "event-stream"]
         running: true
 
         stdout: SplitParser {
@@ -395,10 +407,32 @@ Singleton {
         root._updateFocused();
     }
 
+    property var _focusedWindowId: null
+
     function _handleEvent(ev): void {
         // niri event-stream emits objects like {"WorkspacesChanged":{...}} or {"WindowFocusChanged":{...}}
         if (!ev || typeof ev !== "object")
             return;
+
+        // Focus-out signals: close any keyboard-captured panels.
+        if (ev.WindowFocusChanged !== undefined) {
+            const id = ev.WindowFocusChanged;
+            root._focusedWindowId = id ?? null;
+            root.focusMovedAway();
+            root._scheduleRefresh("windows");
+            return;
+        }
+        if (ev.WorkspaceActivated !== undefined) {
+            if (ev.WorkspaceActivated?.focused)
+                root.focusMovedAway();
+            root._scheduleRefresh("workspaces");
+            return;
+        }
+        if (ev.OverviewOpenedOrClosed !== undefined) {
+            if (ev.OverviewOpenedOrClosed?.is_open)
+                root.focusMovedAway();
+            return;
+        }
 
         if (ev.WorkspacesChanged !== undefined) {
             const ws = ev.WorkspacesChanged?.workspaces;
@@ -406,18 +440,26 @@ Singleton {
             root._scheduleRefresh("workspaces");
             return;
         }
-        if (ev.WorkspaceActivated !== undefined || ev.WorkspaceActiveWindowChanged !== undefined || ev.WorkspaceUrgencyChanged !== undefined) {
+        if (ev.WorkspaceActiveWindowChanged !== undefined || ev.WorkspaceUrgencyChanged !== undefined) {
             root._scheduleRefresh("workspaces");
             return;
         }
         if (ev.WindowsChanged !== undefined) {
             const wins = ev.WindowsChanged?.windows;
-            if (Array.isArray(wins)) { root._applyWindows(wins); return; }
+            if (Array.isArray(wins)) {
+                const focused = wins.find(w => w.is_focused)?.id ?? null;
+                if (focused !== null && focused !== root._focusedWindowId) {
+                    root._focusedWindowId = focused;
+                    root.focusMovedAway();
+                }
+                root._applyWindows(wins);
+                return;
+            }
             root._scheduleRefresh("windows");
             return;
         }
-        if (ev.WindowOpenedOrChanged !== undefined || ev.WindowClosed !== undefined || ev.WindowFocusChanged !== undefined || ev.WindowUrgencyChanged !== undefined || ev.WindowLayoutsChanged !== undefined) {
-            // Focus/changes can be frequent; debounce. _applyWindows updates workspace counts.
+        if (ev.WindowOpenedOrChanged !== undefined || ev.WindowClosed !== undefined || ev.WindowUrgencyChanged !== undefined || ev.WindowLayoutsChanged !== undefined) {
+            // Changes can be frequent; debounce. _applyWindows updates workspace counts.
             root._scheduleRefresh("windows");
             return;
         }
@@ -442,9 +484,6 @@ Singleton {
             root._scheduleRefresh("kb");
             return;
         }
-        if (ev.OverviewOpenedOrClosed !== undefined) {
-            return;
-        }
         if (ev.ConfigLoaded !== undefined) {
             root.configReloaded();
             root._refreshAll();
@@ -456,7 +495,7 @@ Singleton {
     // --- Snapshot fetchers ------------------------------------------------
     Process {
         id: outputsProc
-        command: ["niri", "msg", "-j", "outputs"]
+        command: [root.niriBin, "msg", "-j", "outputs"]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
@@ -482,7 +521,7 @@ Singleton {
 
     Process {
         id: workspacesProc
-        command: ["niri", "msg", "-j", "workspaces"]
+        command: [root.niriBin, "msg", "-j", "workspaces"]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
@@ -535,7 +574,7 @@ Singleton {
 
     Process {
         id: windowsProc
-        command: ["niri", "msg", "-j", "windows"]
+        command: [root.niriBin, "msg", "-j", "windows"]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
@@ -570,7 +609,7 @@ Singleton {
 
     Process {
         id: kbLayoutsProc
-        command: ["niri", "msg", "-j", "keyboard-layouts"]
+        command: [root.niriBin, "msg", "-j", "keyboard-layouts"]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {

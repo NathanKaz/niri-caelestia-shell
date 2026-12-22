@@ -34,9 +34,9 @@ Scope {
         else if (typeof action === "string") {
             // Niri port: map Hyprland dpms commands to niri actions.
             if (action === "dpms off")
-                Quickshell.execDetached(["niri", "msg", "action", "power-off-monitors"]);
+                Quickshell.execDetached([Hypr.niriBin, "msg", "action", "power-off-monitors"]);
             else if (action === "dpms on")
-                Quickshell.execDetached(["niri", "msg", "action", "power-on-monitors"]);
+                Quickshell.execDetached([Hypr.niriBin, "msg", "action", "power-on-monitors"]);
             else
                 Hypr.dispatch(action);
         }

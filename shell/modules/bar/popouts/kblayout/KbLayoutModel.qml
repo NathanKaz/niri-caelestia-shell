@@ -27,8 +27,10 @@ Item {
         getKbLayoutOpt.running = true;
     }
 
+    readonly property string niriBin: Quickshell.shellPath("bin/niri-ipc")
+
     function switchTo(idx) {
-        switchProc.command = ["niri", "msg", "action", "switch-layout", String(idx)];
+        switchProc.command = [niriBin, "msg", "action", "switch-layout", String(idx)];
         switchProc.running = true;
     }
 
@@ -160,7 +162,7 @@ Item {
     Process {
         id: getKbLayoutOpt
 
-        command: ["niri", "msg", "-j", "keyboard-layouts"]
+        command: [model.niriBin, "msg", "-j", "keyboard-layouts"]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {

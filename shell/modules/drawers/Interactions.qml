@@ -18,6 +18,7 @@ CustomMouseArea {
     required property real borderThickness
     required property bool fullscreen
 
+    property var focusGrab: null
     property point dragStart
     property bool dashboardShortcutActive
     property bool osdShortcutActive
@@ -63,7 +64,13 @@ CustomMouseArea {
     acceptedButtons: fullscreen ? Qt.NoButton : Qt.AllButtons
     hoverEnabled: true
 
-    onPressed: event => dragStart = Qt.point(event.x, event.y)
+    onPressed: event => {
+        dragStart = Qt.point(event.x, event.y);
+        // Clicks reaching Interactions are outside panels/bar (those consume
+        // their own presses), so treat them as focus leaving the panel.
+        if (root.focusGrab?.active)
+            root.focusGrab.cleared();
+    }
     onContainsMouseChanged: {
         if (!containsMouse) {
             // Only hide if not activated by shortcut

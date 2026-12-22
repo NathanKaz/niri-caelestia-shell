@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Run `niri` against the live compositor socket.
+
+$NIRI_SOCKET can become stale after a compositor restart (which happens when
+logging into a new Niri session in the same display-manager session), so we
+discover the newest usable socket in $XDG_RUNTIME_DIR instead of trusting it
+blindly.
+"""
+import glob
+import os
+import socket
+import sys
+
+runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+candidates = []
+
+env_sock = os.environ.get("NIRI_SOCKET")
+if env_sock:
+    candidates.append(env_sock)
+
+for path in glob.glob(os.path.join(runtime, "niri.wayland-*.sock")):
+    if path not in candidates:
+        candidates.append(path)
+
+# Prefer sockets whose PID is alive, then most recently created.
+def score(path):
+    try:
+        pid = int(os.path.basename(path).rsplit(".", 1)[-1])
+    except ValueError:
+        pid = -1
+    alive = pid > 0 and os.path.isdir(f"/proc/{pid}")
+    try:
+        mtime = os.stat(path).st_mtime
+    except OSError:
+        mtime = 0
+    return (alive, mtime)
+
+candidates.sort(key=score, reverse=True)
+
+for path in candidates:
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(0.2)
+        s.connect(path)
+        s.close()
+    except OSError:
+        continue
+    env = os.environ.copy()
+    env["NIRI_SOCKET"] = path
+    os.execvpe("niri", ["niri"] + sys.argv[1:], env)
+
+sys.stderr.write("niri-ipc: no live niri socket found\n")
+sys.exit(1)
